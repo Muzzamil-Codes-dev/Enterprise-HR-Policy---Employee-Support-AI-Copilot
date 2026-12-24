@@ -47,7 +47,7 @@
 
 html {
   /* Keeps scrolled-to and focused items clear of the question box. */
-  scroll-padding: 1rem 0 11rem;
+  scroll-padding: 1rem 0 16rem;
 }
 
 body {

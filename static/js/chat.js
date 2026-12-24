@@ -1,6 +1,6 @@
 // The question box and the conversation above it.
 import { answerCard, labelFor } from "./answer.js";
-import { askQuestion, sessionEnded } from "./api.js";
+import { askQuestion } from "./api.js";
 import { announce, byId, el, isBusy, setBusy } from "./dom.js";
 
 const SLOW_AFTER_MS = 8000;
@@ -12,6 +12,7 @@ let hrContact = "";
 
 export function setUpChat(config) {
   hrContact = config.hr_contact;
+  byId("demo-note").hidden = !config.demo_mode;
 
   byId("chat-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -33,12 +34,6 @@ export function setUpChat(config) {
       if (!isBusy(askButton)) ask(example.textContent, { moveFocus: true });
     });
   }
-}
-
-export function clearChat({ keepDraft }) {
-  conversation.replaceChildren();
-  setBusy(askButton, false);
-  if (!keepDraft) input.value = "";
 }
 
 function ask(question, { moveFocus = false } = {}) {
@@ -65,11 +60,6 @@ async function answer(question, exchange) {
   try {
     result = await askQuestion(question);
   } catch (error) {
-    if (sessionEnded(error)) {
-      // A refused key keeps the draft, so the question is not lost. Signing out clears it.
-      if (error.status === 401) restoreDraft(question);
-      return;
-    }
     result = { status: "error", answer: error.message };
   } finally {
     clearTimeout(slow);

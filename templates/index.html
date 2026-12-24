@@ -27,7 +27,7 @@
         <button type="button" class="button button-quiet" data-demo-key="demo-hr">Continue as HR</button>
         <p class="or">or use an access key</p>
       </div>
-      <form id="key-form">
+      <form id="key-form" autocomplete="off">
         <label for="access-key">Access key</label>
         <input id="access-key" type="password" autocomplete="off" aria-describedby="key-hint" required>
         <p id="key-hint" class="hint">HR can give you one. It is forgotten when you close this tab.</p>
@@ -58,12 +58,13 @@
 
       <section id="conversation" class="conversation" aria-label="Your questions and answers"></section>
 
-      <form id="chat-form" class="composer">
+      <form id="chat-form" class="composer" autocomplete="off">
         <label for="question">Your question</label>
         <div class="composer-row">
-          <textarea id="question" rows="2" minlength="2" maxlength="3000" aria-describedby="question-hint" required></textarea>
+          <textarea id="question" rows="2" minlength="2" maxlength="3000" aria-describedby="demo-note question-hint" required></textarea>
           <button id="ask" class="button">Ask</button>
         </div>
+        <p id="demo-note" class="hint" hidden>This demo matches words, so it can miss an answer or pick the wrong section.</p>
         <p id="question-hint" class="hint">Please leave out bank details and other private information.</p>
       </form>
     </main>
@@ -83,7 +84,7 @@
 
       <section aria-labelledby="publish-heading">
         <h2 id="publish-heading">Publish a policy</h2>
-        <form id="publish-form" class="publish">
+        <form id="publish-form" class="publish" autocomplete="off">
           <label for="policy-file">File</label>
           <input id="policy-file" name="file" type="file" accept=".pdf,.docx,.md,.txt" aria-describedby="file-hint" required>
           <p id="file-hint" class="hint">PDF, Word, Markdown or plain text.</p>
@@ -100,7 +101,8 @@
           </fieldset>
 
           <label for="policy-date">Effective date</label>
-          <input id="policy-date" name="effective_date" type="date" required>
+          <input id="policy-date" name="effective_date" type="date" aria-describedby="date-hint" required>
+          <p id="date-hint" class="hint">Today or earlier, because a published policy is used straight away.</p>
 
           <button id="publish" class="button">Publish</button>
           <progress id="publish-progress" aria-label="Publishing" hidden></progress>

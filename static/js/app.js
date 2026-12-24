@@ -1,8 +1,8 @@
 // Starts the page, signs people in and out, and switches between screens.
-import { endSession, getConfig, getMe, saveKey, savedKey } from "./api.js";
-import { clearChat, setUpChat } from "./chat.js";
+import { endSession, getConfig, getMe, saveKey, savedKey, takeNotice } from "./api.js";
+import { setUpChat } from "./chat.js";
 import { byId, showMessage } from "./dom.js";
-import { clearPolicies, setUpPolicies, showPolicies } from "./policies.js";
+import { setUpPolicies, showPolicies } from "./policies.js";
 
 const signInMessage = byId("sign-in-message");
 const keyInput = byId("access-key");
@@ -16,14 +16,11 @@ async function start() {
   try {
     if (!ready) setUp(await getConfig());
     const key = savedKey();
-    if (!key) return showSignIn();
+    if (!key) return showSignIn(takeNotice());
     const { role } = await getMe(key);
     showSignedIn(role);
   } catch (error) {
-    if (error.status === 401) {
-      endSession();
-      return showSignIn("Please sign in again.");
-    }
+    if (error.status === 401) return endSession("Please sign in again.");
     showSignIn(error.message);
     byId("sign-in-options").hidden = true;
     byId("reconnect").hidden = false;
@@ -54,14 +51,6 @@ async function signIn(key) {
   } finally {
     signingIn = false;
   }
-}
-
-function signOut({ message = "", keepDraft = false } = {}) {
-  endSession();
-  clearChat({ keepDraft });
-  clearPolicies();
-  showSignIn(message);
-  byId("sign-in-heading").focus();
 }
 
 function showSignIn(message = "") {
@@ -102,10 +91,7 @@ for (const button of navButtons) {
     byId(`${button.dataset.view}-heading`).focus();
   });
 }
-byId("sign-out").addEventListener("click", () => signOut());
+byId("sign-out").addEventListener("click", () => endSession());
 byId("reconnect").addEventListener("click", start);
-window.addEventListener("key-refused", () => {
-  signOut({ message: "Your access key is no longer accepted. Please sign in again.", keepDraft: true });
-});
 
 start();

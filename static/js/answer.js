@@ -1,5 +1,5 @@
 // Builds the card for one answer: what kind of answer it is, its sources and the feedback buttons.
-import { sendFeedback, sessionEnded } from "./api.js";
+import { sendFeedback } from "./api.js";
 import { announce, el, formatDate } from "./dom.js";
 
 // The label says in words where an answer came from. Colour only repeats it.
@@ -104,8 +104,8 @@ function feedback(requestId) {
       yes.setAttribute("aria-pressed", String(helpful));
       no.setAttribute("aria-pressed", String(!helpful));
       say("Thank you, that is saved.");
-    } catch (error) {
-      if (!sessionEnded(error)) say("That was not saved. Please try again.");
+    } catch {
+      say("That was not saved. Please try again.");
     } finally {
       sending = false;
     }

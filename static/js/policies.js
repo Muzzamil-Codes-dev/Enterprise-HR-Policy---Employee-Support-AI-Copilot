@@ -1,5 +1,5 @@
 // The HR-only screen: see, publish and restore policies.
-import { getPolicies, publishPolicy, restorePolicy, sessionEnded } from "./api.js";
+import { getPolicies, publishPolicy, restorePolicy } from "./api.js";
 import { announce, byId, el, formatDate, isBusy, setBusy, showMessage } from "./dom.js";
 
 const READERS = { employee: "All employees", hr: "HR only" };
@@ -22,17 +22,6 @@ export function setUpPolicies() {
   dialog.addEventListener("cancel", (event) => { if (isBusy(confirmButton)) event.preventDefault(); });
 }
 
-export function clearPolicies() {
-  if (dialog.open) dialog.close();
-  list.replaceChildren();
-  byId("policy-titles").replaceChildren();
-  publishForm.reset();
-  setPublishing(false);
-  setBusy(confirmButton, false);
-  showMessage(listMessage, "");
-  showMessage(publishMessage, "");
-}
-
 // Returns whether the list on screen is up to date.
 export async function showPolicies() {
   reloadButton.hidden = true;
@@ -44,7 +33,6 @@ export async function showPolicies() {
     showMessage(listMessage, documents.length ? "" : "Nothing has been published yet.");
     return true;
   } catch (error) {
-    if (sessionEnded(error)) return false;
     showMessage(listMessage, `The list could not be loaded. ${error.message}`, "error");
     reloadButton.hidden = false;
     return false;
@@ -95,7 +83,6 @@ async function publish(event) {
     if (status === "published") publishForm.reset();
     await showPolicies();
   } catch (error) {
-    if (sessionEnded(error)) return;
     // With no reply, the file may or may not have been published, so refresh the list to show which.
     const text = error.status ? error.message : "The connection dropped. Check the list before trying again.";
     showMessage(publishMessage, text, "error");
@@ -146,7 +133,7 @@ async function restore() {
       announce(text);
     }
   } catch (error) {
-    if (!sessionEnded(error)) showMessage(byId("restore-error"), error.message, "error");
+    showMessage(byId("restore-error"), error.message, "error");
   } finally {
     setBusy(confirmButton, false);
     confirmButton.textContent = "Restore";

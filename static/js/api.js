@@ -1,11 +1,9 @@
 // Every call to the server goes through here.
 
-const STORAGE_KEY = "hr-help-access-key";
+const KEY = "hr-help-access-key";
+const NOTICE = "hr-help-notice";
 const UNREACHABLE = "We could not reach the service. Check your connection and try again.";
 const UNEXPECTED = "Something went wrong at our end. Please try again.";
-
-// Cancelled on sign-out, so a late answer never appears in the next person's session.
-let session = new AbortController();
 
 export class ApiError extends Error {
   constructor(message, status = 0) {
@@ -14,20 +12,26 @@ export class ApiError extends Error {
   }
 }
 
-export const savedKey = () => sessionStorage.getItem(STORAGE_KEY);
-export const saveKey = (key) => sessionStorage.setItem(STORAGE_KEY, key);
+export const savedKey = () => sessionStorage.getItem(KEY);
+export const saveKey = (key) => sessionStorage.setItem(KEY, key);
 
-export function endSession() {
-  sessionStorage.removeItem(STORAGE_KEY);
-  session.abort();
-  session = new AbortController();
+// The only way out of a session. Loading the page again drops everything the last person saw or
+// typed, including timers and answers still on their way, so no screen has to clean up after itself.
+export function endSession(notice = "") {
+  sessionStorage.removeItem(KEY);
+  if (notice) sessionStorage.setItem(NOTICE, notice);
+  document.body.hidden = true; // nothing shows while the new page loads
+  location.reload();
 }
 
-// True when the person is already back at the sign-in screen, so there is nothing to show.
-export const sessionEnded = (error) => error.name === "AbortError" || error.status === 401;
+// The message left by endSession, shown once.
+export function takeNotice() {
+  const notice = sessionStorage.getItem(NOTICE) ?? "";
+  sessionStorage.removeItem(NOTICE);
+  return notice;
+}
 
 async function request(path, { method = "GET", json, form, key = savedKey() } = {}) {
-  const { signal } = session;
   const headers = {};
   if (key) headers.Authorization = `Bearer ${key}`;
   if (json) headers["Content-Type"] = "application/json";
@@ -35,14 +39,18 @@ async function request(path, { method = "GET", json, form, key = savedKey() } = 
   let response;
   let data = null;
   try {
-    response = await fetch(path, { method, headers, signal, body: json ? JSON.stringify(json) : form });
+    response = await fetch(path, {
+      method, headers, body: json ? JSON.stringify(json) : form, cache: "no-store",
+    });
     if (response.status !== 204) data = await response.json();
-  } catch (error) {
-    if (signal.aborted) throw error;
+  } catch {
     throw response ? new ApiError(UNEXPECTED, response.status) : new ApiError(UNREACHABLE);
   }
 
-  if (response.status === 401 && path !== "/api/me") window.dispatchEvent(new Event("key-refused"));
+  // /api/me is how a key is checked at sign-in, so there is no session to end yet.
+  if (response.status === 401 && path !== "/api/me") {
+    endSession("Your access key is no longer accepted. Please sign in again.");
+  }
   if (!response.ok) {
     const detail = typeof data?.detail === "string" ? data.detail : UNEXPECTED;
     throw new ApiError(detail, response.status);
