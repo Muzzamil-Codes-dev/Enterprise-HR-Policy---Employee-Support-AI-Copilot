@@ -85,7 +85,7 @@ node --test "tests/js/*.test.mjs"
 
 The tests use fakes and temporary folders and need no keys. The last command needs Node 22 and
 tests the browser code. The CI workflow is set up to run all three, on Python 3.11 and Node 22,
-without secrets. It has not run on GitHub yet.
+without secrets.
 
 ## Limits
 

@@ -69,7 +69,7 @@ These answers apply only to the [fictional handbook](data/sample_kb/company_hr_h
 - [x] Replace index deletion with a dimension check. Assert the delete method is never called.
 - [x] Disable web fallback by default and test that sensitive questions stay off the web.
 - [ ] Reject the placeholder admin credential, redact audit fields and exclude runtime data from Docker builds. (The Docker exclusions are written but unverified: the image has not been built.)
-- [ ] Add regression tests for annual leave, absent evidence, restricted content and provider failure. Run them in CI. (The tests and the workflow are written; CI has not run on GitHub yet.)
+- [x] Add regression tests for annual leave, absent evidence, restricted content and provider failure. Run them in CI.
 
 ## Tutorial checkpoints
 

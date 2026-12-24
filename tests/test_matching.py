@@ -162,3 +162,29 @@ def test_relevance_prefers_a_matching_heading():
     assert in_heading > relevance("sick", "Payroll", "Sick days are paid.") > 0
     assert relevance("", "Sick Leave", "Tell your manager.") == 0
     assert relevance("dog", "Sick Leave", "Tell your manager.") == 0
+
+
+@pytest.mark.parametrize(
+    "question, section",
+    [
+        ("How do I apply for annual leave?", "Annual Leave"),
+        ("Does the company provide life insurance?", "Benefits"),
+        ("Who can I talk to confidentially about discrimination?", "Code of Conduct"),
+        ("My salary is missing. My bank account is 12345678.", "Payroll"),
+        ("What hours do we normally work?", "Working Hours and Attendance"),
+        ("How many sick days am I allowed each year?", "Sick Leave"),
+        ("Who do I tell if I am being harassed?", "Code of Conduct"),
+    ],
+)
+def test_plain_questions_are_not_lost_to_strict_matching(question, section):
+    result = workflow.ask(question, Role.EMPLOYEE)
+    assert result.status == AnswerStatus.ANSWERED
+    assert {citation.section for citation in result.citations} == {section}
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Can I get a salary advance?", "Can I get a company phone?", "Can I take a career break?"],
+)
+def test_one_shared_word_is_not_enough(question):
+    assert workflow.ask(question, Role.EMPLOYEE).status == AnswerStatus.NEEDS_HR

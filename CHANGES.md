@@ -80,7 +80,6 @@ The removed files are still in the Git history.
   paths are tested only with fakes.
 - No real sign-in. Keys are shared, so the log cannot tell people apart.
 - Not deployed, and I have not built the Docker image. There is no rate limiting or HTTPS.
-- The CI workflow has not run on GitHub yet.
 - Demo mode matches words, so it can miss a question or pick the wrong section.
 - Demo mode is the default when run from source, and its keys are public. Do not expose it.
 - The citation check does not check meaning. A statement that misreads its quote without changing a
