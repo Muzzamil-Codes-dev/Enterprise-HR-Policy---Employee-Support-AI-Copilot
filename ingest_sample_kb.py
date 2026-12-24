@@ -1,18 +1,17 @@
-from pathlib import Path
+"""Publish the sample documents to Pinecone: python ingest_sample_kb.py"""
 from app.core.config import get_settings
-from app.services.ingestion import load_file, chunk_documents
-from app.rag.vectorstore import add_documents
+from app.services.policies import list_policies, load_samples
 
 
-settings = get_settings()
+def main() -> None:
+    if get_settings().demo_mode:
+        print("Demo mode keeps documents in memory and the server loads the samples itself.")
+        return
+    load_samples()
+    for policy in list_policies():
+        if policy.active:
+            print(f"{policy.title}: version {policy.version}, {policy.chunks} passages")
 
-folder = Path(settings.sample_kb_dir)
-files = [p for p in folder.iterdir() if p.is_file()]
 
-
-all_docs = []
-for path in files:
-    all_docs.extend(load_file(path))
-chunks = chunk_documents(all_docs)
-ids = add_documents(chunks)
-print(f"Indexed {len(files)} files -> {len(chunks)} chunks -> {len(ids)} Pinecone vectors")
+if __name__ == "__main__":
+    main()
