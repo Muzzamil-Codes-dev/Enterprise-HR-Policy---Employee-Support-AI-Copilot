@@ -1,29 +1,45 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    app_name: str = "Enterprise HR Policy Agentic RAG Copilot"
-    app_env: str = "development"
+    model_config = SettingsConfigDict(env_file=str(BASE_DIR / ".env"), extra="ignore")
+
+    app_name: str = "PeoplePrime HR help"
+    # Runs with no accounts or keys: keyword search in memory, and answers quoted from the policy.
+    demo_mode: bool = True
+
+    # Each role signs in with its own key. An empty key turns that role off.
+    employee_access_key: str = ""
+    hr_access_key: str = ""
+
     openai_api_key: str = ""
-    tavily_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    embedding_model: str = "text-embedding-3-small"
+    provider_timeout_seconds: float = 20
+
     pinecone_api_key: str = ""
     pinecone_index_name: str = "fde-hr-policy-rag"
     pinecone_namespace: str = "company-hr-kb"
-    embedding_model: str = "text-embedding-3-small"
-    openai_model: str = "gpt-4o-mini"
     top_k: int = 4
     max_retries: int = 1
-    admin_api_key: str = "change-me-in-production"
-    audit_db_path: str = str(BASE_DIR / "data" / "audit.db")
-    upload_dir: str = str(BASE_DIR / "uploads")
-    sample_kb_dir: str = str(BASE_DIR / "data" / "sample_kb")
-    model_config = SettingsConfigDict(env_file=str(BASE_DIR / ".env"), extra="ignore")
 
+    # Public holiday lookups. Only the country and year are ever sent, never the question.
+    public_lookup_enabled: bool = False
+    tavily_api_key: str = ""
 
+    max_upload_mb: int = 10
+    data_dir: Path = BASE_DIR / "data" / "runtime"
+    sample_kb_dir: Path = BASE_DIR / "data" / "sample_kb"
+    hr_contact: str = "hr@peopleprime.example"
+
+    @property
+    def database_path(self) -> Path:
+        return self.data_dir / "copilot.db"
 
 
 @lru_cache

@@ -216,3 +216,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Databases and uploads made while running
+data/runtime/
+data/*.db
+uploads/
