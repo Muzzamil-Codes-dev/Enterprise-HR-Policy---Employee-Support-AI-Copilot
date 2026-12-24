@@ -1,251 +1,291 @@
+"""Turns a question into an answer that is backed by policy, or says who can help."""
 import logging
-from typing import Literal
-from langchain_openai import ChatOpenAI
-from langchain_tavily import TavilySearch
-from langgraph.graph import StateGraph, START, END
+import re
+from datetime import date
+
+from langgraph.graph import END, START, StateGraph
+
 from app.core.config import get_settings
-from app.rag.state import AgentState, RouteDecision, EvidenceGrade
-from app.rag.vectorstore import get_retriever
+from app.models import AnswerStatus, ChatResult, Citation, Passage, Role
+from app.rag import privacy, public_lookup, vectorstore
+from app.rag.llm import get_model
+from app.rag.state import Statement, WorkflowState
 
 logger = logging.getLogger(__name__)
-settings = get_settings()
+
+NUMBER_WORDS = {
+    "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+    "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+    "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19",
+    "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70",
+    "eighty": "80", "ninety": "90", "hundred": "100", "once": "1", "twice": "2",
+}  # fmt: skip
+LINK = re.compile(r"https?://\S+|\S+@\S+|\b(?:[a-z][\w-]+\.)+[a-z]{2,}\S*", re.IGNORECASE)
 
 
-_llm = None
-_web_search = None
-
-
-def llm():
-    global _llm
-    if _llm is None:
-        if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is missing")
-        _llm = ChatOpenAI(
-            model=settings.openai_model,
-            temperature=0,
-            api_key=settings.openai_api_key,
+def ask(question: str, role: Role) -> ChatResult:
+    masked = privacy.mask(question)
+    state: WorkflowState = {"question": masked, "query": masked, "role": role, "retries": 0}
+    limit = 10 + 3 * get_settings().max_retries  # each retry runs three more steps
+    try:
+        # Streaming keeps the steps completed so far if a provider then fails.
+        for latest in GRAPH.stream(state, {"recursion_limit": limit}, stream_mode="values"):
+            state = latest
+    except Exception as error:  # noqa: BLE001 - every provider fails in its own way
+        # The message could contain the question, so only the type is logged.
+        logger.error("Answer workflow failed: %s", type(error).__name__)
+        return ChatResult(
+            status=AnswerStatus.ERROR,
+            answer=f"Something went wrong while looking this up. Please try again, {_or_contact()}",
+            steps=[*state.get("steps", []), "Stopped because a service did not respond properly."],
         )
-    return _llm
+    return ChatResult(
+        status=state["status"],
+        answer=state["answer"],
+        citations=state.get("citations", []),
+        steps=state["steps"],
+    )
 
 
-
-def web_search_tool():
-    global _web_search
-    if _web_search is None:
-        if not settings.tavily_api_key:
-            raise RuntimeError("TAVILY_API_KEY is missing")
-        _web_search = TavilySearch(
-            tavily_api_key=settings.tavily_api_key,
-            max_results=5,
-            topic="general",
-            include_answer=True,
-            include_raw_content=False,
-        )
-    return _web_search
+def _or_contact() -> str:
+    return f"or contact HR at {get_settings().hr_contact}."
 
 
-def add_trace(state: AgentState, message: str):
-    return [*state.get("trace", []), message]
-
-
-
-def route_question(state: AgentState):
-    router = llm().with_structured_output(RouteDecision, method="json_mode")
-    decision = router.invoke(f"""
-You route messages for an enterprise HR policy and employee support assistant.
-Use kb for questions about company HR policies, leave, holidays, benefits, payroll,
-remote work, attendance, onboarding, performance, expenses, travel, conduct, or employee support.
-Use direct only for greetings, thanks, or casual chat that needs no company knowledge.
-Question: {state['question']}
-Return valid JSON like {{"route":"kb"}}.
-""")
-    return {"source_used": decision.route, "trace": add_trace(state, f"Router → {decision.route.upper()}")}
-
-
-
-def route_after_router(state: AgentState) -> Literal["retrieve_kb", "direct_answer"]:
-    return "retrieve_kb" if state["source_used"] == "kb" else "direct_answer"
-
-
-
-def retrieve_kb(state: AgentState):
-    docs = get_retriever().invoke(state["current_query"])
-    return {"kb_docs": docs, "trace": add_trace(state, f"Private KB retrieval → {len(docs)} chunks")}
-
-
-def grade_kb(state: AgentState):
-    grader = llm().with_structured_output(EvidenceGrade, method="json_mode")
-    context = "\n\n".join(f"Source: {d.metadata.get('source','unknown')}\n{d.page_content}" for d in state["kb_docs"])
-    grade = grader.invoke(f"""
-You grade evidence for an enterprise HR policy and employee support assistant.
-Question: {state['question']}
-Private company HR KB evidence:\n{context}
-Return good only if the evidence is sufficient to answer confidently and specifically.
-Otherwise return weak. JSON: {{"grade":"good"}} or {{"grade":"weak"}}.
-""")
-    return {"kb_grade": grade.grade, "trace": add_trace(state, f"KB evidence grade → {grade.grade.upper()}")}
-
-
-
-def after_kb(state: AgentState) -> Literal["generate_from_kb", "search_web"]:
-    return "generate_from_kb" if state["kb_grade"] == "good" else "search_web"
-
-
-
-def search_web(state: AgentState):
-    result = web_search_tool().invoke({"query": state["current_query"]})
-    lines, citations = [], []
-    if isinstance(result, dict):
-        if result.get("answer"):
-            lines.append("Search answer: " + result["answer"])
-        for item in result.get("results", []):
-            title, url, content = item.get("title", ""), item.get("url", ""), item.get("content", "")
-            lines.append(f"Title: {title}\nURL: {url}\nContent: {content}")
-            citations.append({"title": title or url, "url": url, "type": "web"})
-    else:
-        lines.append(str(result))
+def _needs_hr(reason: str, step: str) -> dict:
     return {
-        "web_results": "\n\n".join(lines),
-        "citations": citations,
-        "source_used": "web",
-        "trace": add_trace(state, "Web fallback → Tavily search"),
+        "status": AnswerStatus.NEEDS_HR,
+        "answer": f"{reason} Please contact HR at {get_settings().hr_contact}.",
+        "citations": [],
+        "steps": [step],
     }
 
 
-
-def grade_web(state: AgentState):
-    grader = llm().with_structured_output(EvidenceGrade, method="json_mode")
-    grade = grader.invoke(f"""
-Question: {state['question']}
-Web evidence:\n{state['web_results']}
-Return good if the evidence is sufficient and directly relevant; otherwise weak.
-Return valid JSON like {{"grade":"good"}}.
-""")
-    return {"web_grade": grade.grade, "trace": add_trace(state, f"Web evidence grade → {grade.grade.upper()}")}
+# --- Steps ------------------------------------------------------------------
 
 
+def classify(state: WorkflowState) -> dict:
+    """Runs locally, so no provider sees a message until we know that it needs one."""
+    question = state["question"]
+    if privacy.is_greeting(question):
+        return {"route": "greeting"}
+    if privacy.is_personal_lookup(question):
+        return {"route": "personal"}
+    # A question that held personal details never leads to a web lookup.
+    if privacy.MASK not in question and public_lookup.asks_for_holiday_dates(question):
+        return {"route": "public"}
+    return {"route": "policy"}
 
-def after_web(state: AgentState) -> Literal["generate_from_web", "rewrite_query", "insufficient"]:
-    if state["web_grade"] == "good":
-        return "generate_from_web"
-    if state["retry_count"] < settings.max_retries:
-        return "rewrite_query"
-    return "insufficient"
 
-
-
-
-def rewrite_query(state: AgentState):
-    rewritten = llm().invoke(f"""
-Rewrite this HR/employee-support question for better private knowledge retrieval and public web search.
-Preserve intent, add useful HR/policy keywords, do not answer, return only the query.
-Question: {state['question']}
-""").content.strip()
+def greet(state: WorkflowState) -> dict:
     return {
-        "current_query": rewritten,
-        "retry_count": state["retry_count"] + 1,
-        "trace": add_trace(state, f"Query rewrite → {rewritten}"),
+        "status": AnswerStatus.GREETING,
+        "answer": "Hello. Ask me about a company policy, such as leave, remote work or benefits.",
+        "steps": ["Replied without searching."],
     }
 
 
+def personal_record(state: WorkflowState) -> dict:
+    return _needs_hr(
+        "I can't see personal records such as your leave balance or pay. You can check them in the "
+        "HR portal. I can explain the policy if you ask about the rule itself.",
+        "Recognised a question about a personal record, so nothing was searched.",
+    )
 
-def generate_from_kb(state: AgentState):
-    context = "\n\n".join(f"[Source: {d.metadata.get('source','unknown')}]\n{d.page_content}" for d in state["kb_docs"])
-    answer = llm().invoke(f"""
-You are an enterprise HR policy and employee support copilot. Answer ONLY from the private company HR KB below.
-Be concise, practical, respectful, and policy-grounded. If steps are present, present them clearly.
-Do not invent policy details. Mention that the answer is based on the company's private knowledge base.
-Question: {state['question']}\n\nPrivate KB:\n{context}
-""").content
+
+def search_policies(state: WorkflowState) -> dict:
+    query = state["query"].replace(privacy.MASK, " ").strip()
+    passages = vectorstore.search(query, state["role"]) if query else []
+    found = "Found sections that may help." if passages else "Found no matching section."
+    return {"passages": passages, "steps": [f"Searched the policies you can read. {found}"]}
+
+
+def grade(state: WorkflowState) -> dict:
+    if not state["passages"]:
+        return {"evidence": None}
+    evidence = get_model().grade(state["question"], state["passages"])
+    return {"evidence": evidence, "steps": ["Checked whether those sections answer the question."]}
+
+
+def rewrite(state: WorkflowState) -> dict:
+    query = privacy.mask(get_model().rewrite(state["question"]))[:300]
+    return {
+        "query": query,
+        "retries": state["retries"] + 1,
+        # Nothing from the failed search may reach the next answer.
+        "passages": [],
+        "evidence": None,
+        "draft": None,
+        "citations": [],
+        "steps": ["Tried the search again with different words."],
+    }
+
+
+def write_draft(state: WorkflowState) -> dict:
+    return {"draft": get_model().draft(state["question"], state["passages"])}
+
+
+def check_citations(state: WorkflowState) -> dict:
+    """Show the draft only if every statement is backed by the passage it names."""
+    passages = {passage.passage_id: passage for passage in state["passages"]}
+    statements = state["draft"].statements
+    if not statements or not all(is_supported(s, passages) for s in statements):
+        return _needs_hr(
+            "I could not confirm an answer against the wording of the policy.",
+            "Held back the answer because the policy text did not support all of it.",
+        )
     citations = []
-    seen = set()
-    for d in state["kb_docs"]:
-        src = d.metadata.get("source", "Private KB")
-        if src not in seen:
-            seen.add(src)
-            citations.append({"title": src.split("/")[-1], "url": "", "type": "private_kb"})
-    return {"answer": answer, "source_used": "private_kb", "citations": citations, "trace": add_trace(state, "Answer generation → PRIVATE KB")}
-
-
-
-def generate_from_web(state: AgentState):
-    answer = llm().invoke(f"""
-You are an enterprise HR policy and employee support copilot. The private company HR KB was insufficient.
-Answer ONLY from the web evidence below. Clearly say this is external public information and may require HR validation before being treated as company policy or employment guidance.
-Question: {state['question']}\n\nWeb evidence:\n{state['web_results']}
-""").content
-    return {"answer": answer, "source_used": "web_search", "trace": add_trace(state, "Answer generation → WEB SEARCH")}
-
-
-
-def direct_answer(state: AgentState):
-    answer = llm().invoke(f"Respond briefly and naturally to: {state['question']}").content
-    return {"answer": answer, "source_used": "direct", "trace": add_trace(state, "Direct response → no retrieval")}
-
-
-
-
-
-def insufficient(state: AgentState):
+    for statement in statements:
+        citation = _cite(passages[statement.passage_id], statement.quote)
+        if citation not in citations:
+            citations.append(citation)
     return {
-        "answer": "I couldn't find enough reliable evidence in the company HR knowledge base or external search to answer confidently. Please contact the HR team or provide more details.",
-        "source_used": "insufficient_evidence",
-        "trace": add_trace(state, "Stopped → insufficient reliable evidence"),
+        "status": AnswerStatus.ANSWERED,
+        "answer": " ".join(statement.text.strip() for statement in statements),
+        "citations": citations,
+        "steps": ["Checked each statement against the policy wording."],
     }
 
+
+def ask_for_detail(state: WorkflowState) -> dict:
+    detail = state["evidence"].missing_detail
+    wanted = "your location or employment type" if detail == "none" else f"your {detail}"
+    return {
+        "status": AnswerStatus.CLARIFY,
+        "answer": f"The policy depends on {wanted}. Please ask again and include it.",
+        "steps": ["Needed one more detail to pick the right rule."],
+    }
+
+
+def no_answer(state: WorkflowState) -> dict:
+    evidence = state["evidence"]
+    if evidence and evidence.verdict == "conflict":
+        return _needs_hr(
+            "The published policies do not agree on this, so I would rather not guess.",
+            "Found policy sections that disagree.",
+        )
+    return _needs_hr(
+        "I could not find an answer to this in the published policies.",
+        "Stopped without an answer rather than guess.",
+    )
+
+
+def look_up_holidays(state: WorkflowState) -> dict:
+    question = state["question"]
+    country = public_lookup.named_country(question)
+    if country is None:
+        names = ", ".join(public_lookup.OFFICIAL_DOMAINS)
+        return {
+            "status": AnswerStatus.CLARIFY,
+            "answer": "Which country do you mean? Public holidays differ by location. Please ask "
+            f"again and name one of these: {names}.",
+            "steps": ["Needed a country before looking for public holidays."],
+        }
+    if not get_settings().public_lookup_enabled:
+        return _needs_hr(
+            "I can't look up public holidays, and I would rather not guess the date.",
+            "Did not search the web, because public lookups are turned off.",
+        )
+    named_year = re.search(r"\b20\d\d\b", question)
+    year = int(named_year[0]) if named_year else date.today().year
+    citations = public_lookup.find_public_holidays(country, year)
+    if not citations:
+        return _needs_hr(
+            f"I could not find an official page listing public holidays in {country} for {year}.",
+            "Searched the official government site and found nothing suitable.",
+        )
+    return {
+        "status": AnswerStatus.EXTERNAL,
+        "answer": f"These official pages cover public holidays in {country} for {year}. They are "
+        "public information, not company policy, so check with HR which days the company observes.",
+        "citations": citations,
+        "steps": ["Searched an official government site using only the country and year."],
+    }
+
+
+# --- Checks -----------------------------------------------------------------
+
+
+def is_supported(statement: Statement, passages: dict[str, Passage]) -> bool:
+    """The quote must be in the passage, and the statement's numbers and links in the quote."""
+    passage = passages.get(statement.passage_id)
+    quote = _squash(statement.quote)
+    if passage is None or not statement.text.strip() or len(quote.split()) < 3:
+        return False
+    return (
+        _contains(_squash(passage.text), quote)
+        and _numbers(statement.text) <= _numbers(quote)
+        and all(link.rstrip(".,;:)") in quote for link in LINK.findall(statement.text))
+    )
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _contains(text: str, quote: str) -> bool:
+    """Match whole words and numbers only, so "0 days" is not found inside "20 days"."""
+    pattern = rf"(?<!\w)(?<!\d[.,:]){re.escape(quote)}(?!\w|[.,:]\d)"
+    return re.search(pattern, text) is not None
+
+
+def _numbers(text: str) -> set[str]:
+    text = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
+    # "One" is only a number next to a unit: "one of your managers" is not a claim to check.
+    text = re.sub(r"\bone(?=[ -](?:\w+ )?(?:hour|day|week|month|year)s?\b)", "1", text)
+    words = {NUMBER_WORDS[word] for word in re.findall(r"[a-z]+", text) if word in NUMBER_WORDS}
+    return words | set(re.findall(r"\d+(?:[.:]\d+)*", text))
+
+
+def _cite(passage: Passage, quote: str) -> Citation:
+    return Citation(
+        title=passage.title,
+        section=passage.section,
+        version=passage.version,
+        effective_date=passage.effective_date,
+        quote=_squash(quote),
+    )
+
+
+# --- Graph ------------------------------------------------------------------
+
+
+def after_grade(state: WorkflowState) -> str:
+    verdict = state["evidence"].verdict if state["evidence"] else "weak"
+    if verdict == "weak" and state["retries"] < get_settings().max_retries:
+        return "rewrite"
+    return {"enough": "write_draft", "needs_detail": "ask_for_detail"}.get(verdict, "no_answer")
 
 
 def build_graph():
-    graph = StateGraph(AgentState)
-    for name, fn in {
-        "route_question": route_question,
-        "retrieve_kb": retrieve_kb,
-        "grade_kb": grade_kb,
-        "search_web": search_web,
-        "grade_web": grade_web,
-        "rewrite_query": rewrite_query,
-        "generate_from_kb": generate_from_kb,
-        "generate_from_web": generate_from_web,
-        "direct_answer": direct_answer,
-        "insufficient": insufficient,
-    }.items():
-        graph.add_node(name, fn)
-    graph.add_edge(START, "route_question")
-    graph.add_conditional_edges("route_question", route_after_router, {
-        "retrieve_kb": "retrieve_kb", "direct_answer": "direct_answer"
-    })
-    graph.add_edge("retrieve_kb", "grade_kb")
-    graph.add_conditional_edges("grade_kb", after_kb, {
-        "generate_from_kb": "generate_from_kb", "search_web": "search_web"
-    })
-    graph.add_edge("search_web", "grade_web")
-    graph.add_conditional_edges("grade_web", after_web, {
-        "generate_from_web": "generate_from_web", "rewrite_query": "rewrite_query", "insufficient": "insufficient"
-    })
-    graph.add_edge("rewrite_query", "retrieve_kb")
-    graph.add_edge("generate_from_kb", END)
-    graph.add_edge("generate_from_web", END)
-    graph.add_edge("direct_answer", END)
-    graph.add_edge("insufficient", END)
+    graph = StateGraph(WorkflowState)
+    graph.add_node("classify", classify)
+    graph.add_node("greeting", greet)
+    graph.add_node("personal", personal_record)
+    graph.add_node("public", look_up_holidays)
+    graph.add_node("policy", search_policies)
+    graph.add_node("grade", grade)
+    graph.add_node("rewrite", rewrite)
+    graph.add_node("write_draft", write_draft)
+    graph.add_node("check_citations", check_citations)
+    graph.add_node("ask_for_detail", ask_for_detail)
+    graph.add_node("no_answer", no_answer)
+
+    graph.add_edge(START, "classify")
+    # Only "policy" goes further. The public route has no path from or to the policy steps.
+    graph.add_conditional_edges(
+        "classify", lambda state: state["route"], ["greeting", "personal", "public", "policy"]
+    )
+    graph.add_edge("policy", "grade")
+    graph.add_conditional_edges(
+        "grade", after_grade, ["rewrite", "write_draft", "ask_for_detail", "no_answer"]
+    )
+    graph.add_edge("rewrite", "policy")
+    graph.add_edge("write_draft", "check_citations")
+    for ending in (
+        "greeting", "personal", "public", "check_citations", "ask_for_detail", "no_answer"
+    ):  # fmt: skip
+        graph.add_edge(ending, END)
     return graph.compile()
 
 
-agent_graph = build_graph()
-
-
-
-def ask(question: str):
-    initial: AgentState = {
-        "question": question,
-        "current_query": question,
-        "kb_docs": [],
-        "web_results": "",
-        "kb_grade": "",
-        "web_grade": "",
-        "answer": "",
-        "source_used": "",
-        "retry_count": 0,
-        "trace": [],
-        "citations": [],
-    }
-    return agent_graph.invoke(initial)
+GRAPH = build_graph()
