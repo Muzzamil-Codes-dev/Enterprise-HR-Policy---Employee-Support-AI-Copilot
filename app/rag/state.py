@@ -1,25 +1,46 @@
-from typing import List, Literal
-from typing_extensions import TypedDict
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
+"""What the model must return, and what the workflow carries between steps."""
+import operator
+from typing import Annotated, Literal, TypedDict
+
 from pydantic import BaseModel, Field
-from langchain_core.documents import Document
 
-class RouteDecision(BaseModel):
-    route: Literal["kb", "direct"] = Field(description="kb for HR/policy questions; direct for greetings/simple chat")
-    
-
-class EvidenceGrade(BaseModel):
-    grade: Literal["good", "weak"] = Field(description="Whether evidence is sufficient to answer")
+from app.models import AnswerStatus, Citation, Passage
 
 
-class AgentState(TypedDict):
-    question: str
-    current_query: str
-    kb_docs: List[Document]
-    web_results: str
-    kb_grade: str
-    web_grade: str
+class Evidence(BaseModel):
+    """Whether the passages found can answer the question."""
+
+    verdict: Literal["enough", "weak", "conflict", "needs_detail"]
+    missing_detail: Literal["none", "location", "employment type"] = Field(
+        description="The detail the employee must give when the verdict is needs_detail"
+    )
+
+
+class SearchQuery(BaseModel):
+    query: str
+
+
+class Statement(BaseModel):
+    text: str = Field(description="One short sentence that answers part of the question")
+    passage_id: str = Field(description="The id of the passage that supports it")
+    quote: str = Field(description="Words copied exactly from that passage")
+
+
+class Draft(BaseModel):
+    statements: list[Statement]
+
+
+class WorkflowState(TypedDict, total=False):
+    question: str  # already masked
+    query: str
+    role: str
+    route: Literal["greeting", "personal", "public", "policy"]
+    retries: int
+    passages: list[Passage]
+    evidence: Evidence | None
+    draft: Draft | None
+    status: AnswerStatus
     answer: str
-    source_used: str
-    retry_count: int
-    trace: List[str]
-    citations: List[dict]
+    citations: list[Citation]
+    steps: Annotated[list[str], operator.add]

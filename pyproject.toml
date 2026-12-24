@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# The original tutorial's notebook, kept for reference.
+extend-exclude = ["Agentic-RAG-demo"]

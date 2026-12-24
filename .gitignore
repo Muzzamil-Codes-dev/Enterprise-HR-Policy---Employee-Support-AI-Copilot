@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -216,3 +217,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Databases and uploads made while running
+data/runtime/
+data/*.db
+uploads/

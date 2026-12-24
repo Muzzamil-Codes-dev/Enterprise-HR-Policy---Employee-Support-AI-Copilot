@@ -1,0 +1,16 @@
+services:
+  copilot:
+    build: .
+    # Reachable from this machine only. Demo keys are public, so do not widen this in demo mode.
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DEMO_MODE: ${DEMO_MODE:-true}
+    volumes:
+      - runtime:/app/data/runtime
+
+volumes:
+  runtime:
