@@ -96,15 +96,7 @@ The tests use fakes and temporary folders and need no keys. CI runs the same two
 
 This started from [entbappy's tutorial project](https://github.com/entbappy/Enterprise-HR-Policy-Employee-Support-Agentic-RAG-Copilot/tree/e3b9716)
 ([video](https://www.youtube.com/watch?v=Ycl5aiYRcmU)), licensed under Apache 2.0. The FastAPI,
-LangGraph, Pinecone and OpenAI stack and the sample documents come from there. What I changed:
-
-- Added employee and HR roles; before, chat was open and one admin key guarded uploads.
-- Added versioned publishing with restore, and HR-only documents.
-- Replaced the automatic web search fallback, which sent the question to Tavily, with the narrow
-  holiday lookup above.
-- Added the citation check, masking and a demo mode that needs no keys.
-- Removed the code that deleted the Pinecone index on a size mismatch.
-- Stopped storing raw questions, and stopped returning exception text to the browser.
-- Rebuilt the web interface, and added tests and CI.
+LangGraph, Pinecone and OpenAI stack and the sample documents come from there.
+See [CHANGES.md](CHANGES.md) for what I changed, and why.
 
 My delivery plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md).
