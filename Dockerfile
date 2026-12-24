@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 FROM python:3.11-slim
 
 WORKDIR /app

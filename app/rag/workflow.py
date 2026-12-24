@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 """Turns a question into an answer that is backed by policy, or says who can help."""
 import logging
 import re

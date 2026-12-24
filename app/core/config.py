@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 from functools import lru_cache
 from pathlib import Path
 

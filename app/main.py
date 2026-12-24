@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager

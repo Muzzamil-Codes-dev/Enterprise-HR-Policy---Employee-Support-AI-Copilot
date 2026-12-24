@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 """Publish the sample documents to Pinecone: python ingest_sample_kb.py"""
 from app.core.config import get_settings
 from app.services.policies import list_policies, load_samples

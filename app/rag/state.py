@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 """What the model must return, and what the workflow carries between steps."""
 import operator
 from typing import Annotated, Literal, TypedDict

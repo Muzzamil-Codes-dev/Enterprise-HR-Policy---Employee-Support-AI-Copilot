@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 """Passage search: Pinecone, or an in-memory keyword index in demo mode."""
 import sqlite3
 import time

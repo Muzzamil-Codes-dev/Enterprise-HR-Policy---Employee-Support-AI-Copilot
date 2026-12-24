@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 """Turn an uploaded file into (section name, text) passages."""
 import io
 import re

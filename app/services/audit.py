@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 """What happened to each request. The question and the answer are never stored."""
 import json
 import sqlite3

@@ -1,3 +1,4 @@
+// Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 // Starts the page, signs people in and out, and switches between screens.
 import { endSession, getConfig, getMe, saveKey, savedKey, takeNotice } from "./api.js";
 import { setUpChat } from "./chat.js";

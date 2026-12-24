@@ -1,3 +1,4 @@
+# Modified from entbappy's tutorial project. See NOTICE and CHANGES.md.
 import uvicorn
 
 if __name__ == "__main__":
