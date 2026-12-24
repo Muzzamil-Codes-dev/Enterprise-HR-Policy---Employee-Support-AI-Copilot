@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 import uuid
 from datetime import date
@@ -10,7 +11,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.access import hr_only, signed_in_role
 from app.api.limits import MEGABYTE, too_large
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.models import Audience, ChatResult, PolicyVersion, PublishResult, Role
 from app.rag import vectorstore
 from app.rag.workflow import ask
@@ -21,6 +22,11 @@ router = APIRouter(prefix="/api")
 logger = logging.getLogger(__name__)
 
 SignedIn = Annotated[Role, Depends(signed_in_role)]
+
+# /ready needs no key and may contact Pinecone, so its result is reused for this long.
+READY_SECONDS = 30
+_ready_lock = threading.Lock()
+_last_check: tuple[Settings, float, bool] | None = None  # settings, time and result
 
 
 class ChatRequest(BaseModel):
@@ -39,7 +45,8 @@ class Feedback(BaseModel):
 
 
 class Restore(BaseModel):
-    version: int = Field(ge=1)
+    # Bounded because the database cannot hold an arbitrarily large number.
+    version: int = Field(ge=1, le=1_000_000)
 
 
 @router.get("/health")
@@ -47,14 +54,40 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/ready")
-def ready() -> dict[str, str]:
+def _check_search() -> bool:
     try:
         vectorstore.check_ready()
     except RuntimeError as error:
-        # The message is for the operator. This endpoint is public, so it stays in the log.
+        # The message is for the operator. /ready is public, so it stays in the log.
         logger.warning("Not ready: %s", error)
-        raise HTTPException(503, "The policy search is not ready yet.") from None
+        return False
+    except Exception as error:  # noqa: BLE001 - any failure means not ready, and is cached too
+        logger.warning("Not ready: %s", type(error).__name__)
+        return False
+    return True
+
+
+def _search_is_ready() -> bool:
+    global _last_check
+    settings = get_settings()
+    last = _last_check if _last_check and _last_check[0] is settings else None
+    if last and time.monotonic() - last[1] < READY_SECONDS:
+        return last[2]
+    # One check at a time. Other callers get the previous result instead of queueing.
+    if not _ready_lock.acquire(blocking=False):
+        return last is not None and last[2]
+    try:
+        result = _check_search()
+        _last_check = (settings, time.monotonic(), result)
+        return result
+    finally:
+        _ready_lock.release()
+
+
+@router.get("/ready")
+def ready() -> dict[str, str]:
+    if not _search_is_ready():
+        raise HTTPException(503, "The policy search is not ready yet.")
     return {"status": "ready"}
 
 

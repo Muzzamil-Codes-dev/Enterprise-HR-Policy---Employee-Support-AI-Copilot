@@ -1,5 +1,7 @@
 # HR policy copilot delivery plan
 
+**Status, 24 December 2026:** days 1 to 7 built locally on the `pilot` branch, except the 30 labelled questions with HR and a document preview. The table below describes the original code. Evaluation, the image build and deployment are not done. [CHANGES.md](CHANGES.md) lists what changed.
+
 **Goal** — Give an employee a short, verifiable answer from an approved policy, or explain what is missing and how to contact HR. Give HR staff a controlled way to publish and replace policies.
 
 **Starting point** — [DSwithBappy’s tutorial](https://www.youtube.com/watch?v=Ycl5aiYRcmU), [upstream snapshot e3b9716](https://github.com/entbappy/Enterprise-HR-Policy-Employee-Support-Agentic-RAG-Copilot/tree/e3b9716), [customer brief](docs/Enterprise_HR_Agentic_RAG_Problem_Statement_DigitalOcean.pdf) and [sample handbook](data/sample_kb/company_hr_handbook.md). This plan uses the published description, chapter markers, brief and source inspection. Runtime behavior still needs verification.
@@ -63,11 +65,11 @@ These answers apply only to the [fictional handbook](data/sample_kb/company_hr_h
 
 ## First pull request
 
-- [ ] Add a credential-free configuration example and test fixtures with mocked model, search and vector clients.
-- [ ] Replace index deletion with a dimension check. Assert the delete method is never called.
-- [ ] Disable web fallback by default and test that sensitive questions stay off the web.
-- [ ] Reject the placeholder admin credential, redact audit fields and exclude runtime data from Docker builds.
-- [ ] Add regression tests for annual leave, absent evidence, restricted content and provider failure. Run them in CI.
+- [x] Add a credential-free configuration example and test fixtures with mocked model, search and vector clients.
+- [x] Replace index deletion with a dimension check. Assert the delete method is never called.
+- [x] Disable web fallback by default and test that sensitive questions stay off the web.
+- [ ] Reject the placeholder admin credential, redact audit fields and exclude runtime data from Docker builds. (The Docker exclusions are written but unverified: the image has not been built.)
+- [ ] Add regression tests for annual leave, absent evidence, restricted content and provider failure. Run them in CI. (The tests and the workflow are written; CI has not run on GitHub yet.)
 
 ## Tutorial checkpoints
 

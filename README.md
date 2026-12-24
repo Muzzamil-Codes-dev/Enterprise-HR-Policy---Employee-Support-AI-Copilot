@@ -19,10 +19,12 @@ Open http://127.0.0.1:8080 and choose "Continue as an employee" or "Continue as 
 annual leave full-time employees get.
 
 In this demo mode, search is keyword matching in memory and the answer is sentences quoted from the
-best section. No language model is involved, so it misses some questions that the policy does
-answer. Policies you publish are lost when the server restarts.
+best section. No language model is involved. Demo mode matches words, so it can miss a question or
+pick the wrong section. Read the quoted section before relying on it. Policies you publish are lost
+when the server restarts.
 
-With Docker, `docker compose up --build` starts the same demo on the same address.
+There is also a `Dockerfile` and a `docker-compose.yml`, meant to start the same demo with
+`docker compose up --build`. I have not built the image yet, so treat both as untested.
 
 ## Using real providers
 
@@ -34,8 +36,8 @@ python ingest_sample_kb.py
 python run.py
 ```
 
-With Docker: `docker compose run --rm copilot python ingest_sample_kb.py`, then
-`docker compose up --build`. The image starts with demo mode off and refuses to run without keys.
+With Docker (again, not yet tried): `docker compose run --rm copilot python ingest_sample_kb.py`,
+then `docker compose up --build`. The image starts with demo mode off and refuses to run without keys.
 
 ## How an answer is made
 
@@ -45,8 +47,10 @@ With Docker: `docker compose run --rm copilot python ingest_sample_kb.py`, then
    locally. No provider sees them.
 4. Otherwise only the live versions that role may read are searched.
 5. The evidence is graded. If it is weak, the question is rewritten and searched once more.
-6. The draft is a list of statements, each with a quote. Code checks that the quote is in the named
-   section and that the statement's numbers and links are in the quote. If any statement fails,
+6. The draft is a list of statements, each with a quote. Before an answer is shown, code checks
+   that each quote is in the policy section it names, and that the numbers, common units and links
+   in each statement also appear in its quote; it does not check meaning, so a statement that
+   misreads its quote without changing a number could still get through. If any statement fails,
    nothing from the draft is shown.
 7. Missing or conflicting rules end with "contact HR".
 
@@ -64,6 +68,7 @@ The code is in `app/rag/workflow.py` (LangGraph), `app/rag/vectorstore.py` (sear
 | Restricted and old versions are filtered inside the search | The model cannot repeat what it was never given |
 | Company questions never go to the web | A public page is not company policy |
 | The audit log has no questions or answers | People put private things in questions. It keeps the time, role, outcome, cited titles and versions, steps and duration |
+| LangSmith tracing is turned off while answering | A setting left in the shell should not copy questions to another service |
 | Errors sent to the browser are fixed sentences | Exception text can carry keys, questions or document content |
 | Demo keys work only in demo mode, and placeholder keys never work | A forgotten default should not open the app |
 | A mismatched Pinecone index stops with an explanation | Deleting and rebuilding it would destroy data |
@@ -75,21 +80,23 @@ The code is in `app/rag/workflow.py` (LangGraph), `app/rag/vectorstore.py` (sear
 pip install -r requirements-dev.txt
 ruff check .
 pytest
+node --test "tests/js/*.test.mjs"
 ```
 
-The tests use fakes and temporary folders and need no keys. CI runs the same two checks on Python
-3.11 without secrets.
+The tests use fakes and temporary folders and need no keys. The last command needs Node 22 and
+tests the browser code. The CI workflow is set up to run all three, on Python 3.11 and Node 22,
+without secrets. It has not run on GitHub yet.
 
 ## Limits
 
 - Shared access keys are not real sign-in. Anyone with the HR key is HR, and the log cannot tell
   people apart.
-- The citation check covers quotes, numbers and links, not meaning. A statement can quote a real
-  sentence and still misread it.
+- The citation check covers quotes, numbers, common units and links, not meaning. A statement can
+  quote a real sentence and still misread it.
 - Masking is pattern matching. It misses names and short numbers with no label.
 - No live evaluation has been run yet, so I make no claim about answer quality with a real model.
   The OpenAI and Pinecone paths are tested only with fakes.
-- It is not deployed, and there is no rate limiting, HTTPS or log retention rule.
+- The Docker image has not been built. It is not deployed, and there is no rate limiting, HTTPS or log retention rule.
 - A published version goes live at once. Future effective dates are refused rather than scheduled.
 
 ## Credit

@@ -9,8 +9,10 @@ langgraph==1.1.10
 langchain-core==1.6.1
 langchain-openai==1.6.0
 langchain-text-splitters==1.1.2
+langsmith==0.18.3
 
 pinecone==7.3.0
+urllib3==2.8.1
 # Used through langchain-openai; pinned so its version does not drift.
 openai==3.3.1
 

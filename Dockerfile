@@ -12,7 +12,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Named one by one so that nothing else in the folder can end up in the image.
-COPY LICENSE ingest_sample_kb.py ./
+COPY LICENSE NOTICE ingest_sample_kb.py ./
 COPY app app
 COPY static static
 COPY templates templates

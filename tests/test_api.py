@@ -102,6 +102,48 @@ def test_readiness_failure_is_503_without_internal_detail(client, monkeypatch):
     assert "secret-index" not in response.text
 
 
+@pytest.mark.parametrize("error", [None, RuntimeError("down"), ConnectionError("down")])
+def test_readiness_result_is_reused_so_the_provider_is_not_hammered(client, monkeypatch, error):
+    made = []
+
+    def check_ready() -> None:
+        made.append(1)
+        if error:
+            raise error
+
+    monkeypatch.setattr(routes.vectorstore, "check_ready", check_ready)
+    statuses = [client.get("/api/ready").status_code for _ in range(5)]
+
+    assert statuses == [503 if error else 200] * 5
+    assert len(made) == 1
+
+
+def test_readiness_is_checked_again_once_the_result_is_old(client, monkeypatch):
+    made = []
+    monkeypatch.setattr(routes.vectorstore, "check_ready", lambda: made.append(1))
+    monkeypatch.setattr(routes, "READY_SECONDS", 0)
+
+    client.get("/api/ready")
+    client.get("/api/ready")
+
+    assert len(made) == 2
+
+
+def test_calls_during_a_slow_readiness_check_do_not_start_another(client, monkeypatch):
+    made, inner = [], []
+
+    def slow_check() -> None:
+        made.append(1)
+        if len(made) == 1:  # a second caller arrives while the first check is still running
+            inner.append(client.get("/api/ready").status_code)
+
+    monkeypatch.setattr(routes.vectorstore, "check_ready", slow_check)
+
+    assert client.get("/api/ready").status_code == 200
+    assert inner == [503]
+    assert len(made) == 1
+
+
 @pytest.mark.parametrize(
     "header", [None, "Bearer wrong", "Bearer ", "demo-hr", "Basic demo-hr", "Bearer caf\xe9"]
 )
@@ -210,6 +252,22 @@ def test_invalid_question_is_422_with_a_sentence_that_does_not_echo_it(client, c
     assert "ask" not in calls
 
 
+@pytest.mark.parametrize("content", ['{"question": ', "[1, 2]", "", '"text"'])
+def test_a_body_that_cannot_be_read_gets_a_plain_sentence(client, calls, content):
+    response = client.post(
+        "/api/chat", headers=EMPLOYEE | {"Content-Type": "application/json"}, content=content
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "The request could not be read."}
+
+
+def test_an_invalid_field_is_named(client):
+    response = client.post("/api/chat", headers=EMPLOYEE, json={"question": "x"})
+
+    assert response.json() == {"detail": "Please check: question."}
+
+
 def test_unexpected_errors_are_safe_for_the_client_and_the_log(client, monkeypatch, caplog):
     def explode(question, role):
         raise ValueError(f"provider echoed: {question}")
@@ -267,6 +325,13 @@ def test_restoring_a_missing_version_is_404(client):
 
     assert response.status_code == 404
     assert "internal detail" not in response.text
+
+
+@pytest.mark.parametrize("version", [0, 1_000_001, 10**30])
+def test_impossible_version_numbers_are_422(client, version):
+    response = client.post("/api/documents/leave/restore", headers=HR, json={"version": version})
+
+    assert response.status_code == 422
 
 
 def test_upload_filename_is_reduced_to_a_bare_name(client, calls):

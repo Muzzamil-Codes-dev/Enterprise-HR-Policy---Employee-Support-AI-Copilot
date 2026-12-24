@@ -49,9 +49,15 @@ async def hide_errors(
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
-    # Name the fields only. The default response repeats what was sent.
-    fields = sorted({str(item["loc"][-1]).replace("_", " ") for item in error.errors()})
-    return JSONResponse({"detail": f"Please check: {', '.join(fields)}."}, 422)
+    # Name the fields only. The default response repeats what was sent. A location with no field
+    # name, such as a position in broken JSON, means the body as a whole could not be read.
+    locations = [item["loc"] for item in error.errors()]
+    fields = {
+        loc[-1].replace("_", " ") for loc in locations if len(loc) > 1 and isinstance(loc[-1], str)
+    }
+    if not fields:
+        return JSONResponse({"detail": "The request could not be read."}, 422)
+    return JSONResponse({"detail": f"Please check: {', '.join(sorted(fields))}."}, 422)
 
 
 app.include_router(router)

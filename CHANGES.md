@@ -22,16 +22,16 @@ policy does not cover goes to HR. The original was a teaching project with diffe
 | Area | In the original | In this version | Why it matters |
 | --- | --- | --- | --- |
 | [Access and roles](app/api/access.py) | Chat was open. One admin key, with a default value, guarded uploads | Every question needs an employee or HR key. Only HR manages policies, and some documents are HR only | The HR runbook is no longer searchable by everyone |
-| [Web search](app/rag/public_lookup.py) and [privacy](app/rag/privacy.py) | Weak policy evidence sent the question, or its rewrite, to Tavily | Policy questions never go to the web. An optional holiday-date lookup, off by default, sends only a country and year and keeps official-site results. Account, contact and ID-like values are masked first | A public page is not company policy, and questions can hold private details |
-| [Checking answers](app/rag/workflow.py) | Evidence was graded, then the model wrote free text | The [model](app/rag/llm.py) returns statements with quotes. Code checks each quote is in the named passage, and the statement's numbers and links are in the quote. One failure holds back the whole draft | The reader can see the wording behind the answer |
-| [Documents and versions](app/services/policies.py) | Uploading a file again added more passages beside the old ones | Publishing under the same title makes a new version. Only the live one is searched, and HR can restore an older one | An outdated rule stops being quoted |
-| [Pinecone index](app/rag/vectorstore.py) | An embedding size mismatch deleted the index and created a new one | It stops and explains what to do. It never deletes an index | A settings mistake should not destroy data |
+| [Web search](app/rag/public_lookup.py) and [privacy](app/rag/privacy.py) | Weak policy evidence sent the question, or its rewrite, to Tavily | Policy questions never go to the web. An optional holiday-date lookup, off by default, sends only a country and year and keeps official-site results. Account, contact and ID-like values are masked first, and LangSmith tracing is turned off while answering | A public page is not company policy, and questions can hold private details |
+| [Checking answers](app/rag/workflow.py) | Evidence was graded, then the model wrote free text | The [model](app/rag/llm.py) returns statements with quotes. Code checks each quote is in the named passage, and the statement's numbers, common units and links are in the quote. One failure holds back the whole draft | The reader can see the wording behind the answer |
+| [Documents and versions](app/services/policies.py) | Uploading a file again added more passages beside the old ones | Publishing under the same title makes a new version. Only the live one is searched, HR can restore an older one, and a title that is only nearly the same is refused | An outdated rule stops being quoted |
+| [Pinecone index](app/rag/vectorstore.py) | An embedding size mismatch deleted the index and created a new one | It stops and explains what to do. It never deletes an index. Calls to Pinecone have a time limit | A settings mistake should not destroy data |
 | [Audit log](app/services/audit.py) | Stored each question, the source and the trace | Stores role, outcome, cited titles and versions, steps and duration, plus helpful or not. No questions or answers | People put private things in questions |
 | [Errors](app/main.py) | A failed chat returned the exception text to the browser | Fixed messages. A provider failure says to try again or contact HR | Exception text can carry internal or private details |
 | [Demo mode](app/core/config.py) | Needed provider accounts and keys | Runs without them: keyword search in memory and sentences quoted from the policy. No language model | Anyone can try the flow |
-| [Web page](templates/index.html) ([scripts](static/js)) | Chat with an agent trace panel and an upload box | Sign-in, labelled answers with quotes, feedback, and an HR screen to publish and restore | Written for employees and HR staff |
+| [Web page](templates/index.html) ([scripts](static/js)) | Chat with an agent trace panel and an upload box | Sign-in, labelled answers with quotes, feedback, and an HR screen to publish and restore. Signing out clears the page | Written for employees and HR staff |
 | [Docker](Dockerfile) ([compose](docker-compose.yml)) | Copied the project folder into the image | Copies only named files, runs as a non-root user, has a health check, and needs real keys unless demo mode is asked for | Local files stay out of the image |
-| [Tests](tests) and [CI](.github/workflows/ci.yml) | A script that printed the number of chunks | A pytest suite using fakes and temporary folders, and a workflow that runs lint and tests | Changes can be checked without provider keys |
+| [Tests](tests) and [CI](.github/workflows/ci.yml) | A script that printed the number of chunks | A pytest suite using fakes and temporary folders, a few Node tests for the browser code, and a workflow set up to run lint and both sets of tests | Changes can be checked without provider keys |
 
 ## One example: a question the handbook does not cover
 
@@ -80,8 +80,11 @@ The removed files are still in the Git history.
   paths are tested only with fakes.
 - No real sign-in. Keys are shared, so the log cannot tell people apart.
 - Not deployed, and I have not built the Docker image. There is no rate limiting or HTTPS.
+- The CI workflow has not run on GitHub yet.
+- Demo mode matches words, so it can miss a question or pick the wrong section.
 - Demo mode is the default when run from source, and its keys are public. Do not expose it.
-- The citation check does not check meaning. A real quote can still be misread.
+- The citation check does not check meaning. A statement that misreads its quote without changing a
+  number could still get through.
 - Masking is pattern matching. It misses names and short numbers with no label.
 - A policy can be replaced or restored, but not withdrawn or deleted from the app.
 - Future effective dates are refused, not scheduled.

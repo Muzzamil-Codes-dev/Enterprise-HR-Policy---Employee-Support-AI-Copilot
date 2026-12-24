@@ -2,6 +2,7 @@
 *
 !requirements.txt
 !LICENSE
+!NOTICE
 !ingest_sample_kb.py
 !app
 !static
