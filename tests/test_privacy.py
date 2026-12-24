@@ -9,6 +9,11 @@ from app.rag.privacy import MASK, is_greeting, is_personal_lookup, mask
         "4111 1111 1111 1111",
         "4111-1111-1111-1111",
         "4111/1111/1111/1111",
+        "4111|1111|1111|1111",
+        "4111;1111;1111;1111",
+        "4111,1111,1111,1111",
+        "4111-1100-1200-1300",
+        "01.12.20.21.22",
         "4111\u200b1111\u200b1111\u200b1111",
         "12345678",
         "+91 98765 43210",
@@ -37,6 +42,7 @@ def test_personal_values_are_masked(secret):
         ("sort code 12-34-56", "12-34-56"),
         ("my PIN is 9081", "9081"),
         ("employee id EMP-2024", "2024"),
+        ("passport number is AB 123456", "123456"),
         ("bank account 12 34 56", "34"),
     ],
 )
@@ -59,6 +65,12 @@ def test_short_values_are_masked_when_a_label_names_them(text, secret):
         "Can I put 5 days on account?",
         "Does my ID card expire in 2026?",
         "I want 5 2026-01-01",
+        "Leave 24/12/26 - 02/01/27",
+        "My salary is 1200000",
+        "The band is 80000-95000",
+        "The shift is 0900-1730",
+        "Is ISO27001 training paid?",
+        "A budget of 1,500,000 or 12,00,000",
     ],
 )
 def test_ordinary_numbers_and_dates_are_kept(text):
@@ -97,6 +109,7 @@ def test_personal_lookups(text):
         "How many sick days do I get each year?",
         "What happens to my leave balance if I resign?",
         "My salary is missing",
+        "How many unused leave days can I carry over if I have some left?",
     ],
 )
 def test_policy_questions_are_not_personal_lookups(text):

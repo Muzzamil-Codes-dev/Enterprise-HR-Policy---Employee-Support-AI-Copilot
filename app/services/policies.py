@@ -80,6 +80,11 @@ def publish(
                 (location, document_id),
             ).fetchall()
         live = next((row for row in rows if row["active"]), None)
+        if live and _plain(live["title"]) != _plain(title):
+            raise ingestion.UnreadableDocument(
+                f'This title is too close to the existing policy "{live["title"]}". '
+                "Use that exact title to replace it, or choose a clearly different one."
+            )
         if live and (live["content_hash"], live["audience"], live["effective_date"]) == (
             content_hash, audience.value, effective_date.isoformat()
         ):
@@ -173,6 +178,11 @@ def _may_read(role: Role, row: sqlite3.Row) -> bool:
 
 def _policy(row: sqlite3.Row) -> PolicyVersion:
     return PolicyVersion.model_validate(dict(row))
+
+
+def _plain(title: str) -> str:
+    """A title without the differences that do not matter: letter case and spacing."""
+    return "".join(title.casefold().split())
 
 
 def _slug(title: str) -> str:

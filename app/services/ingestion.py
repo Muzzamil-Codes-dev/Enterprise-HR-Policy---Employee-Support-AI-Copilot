@@ -12,6 +12,7 @@ from pypdf import PdfReader
 
 SUPPORTED = {".pdf", ".txt", ".md", ".docx"}
 _HEADING = re.compile(r"#{1,6}\s+(.+)")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
 
 class UnreadableDocument(ValueError):
@@ -26,6 +27,8 @@ def read_passages(content: bytes, filename: str) -> list[tuple[str, str]]:
         raise UnreadableDocument("This file type is not supported.")
     try:
         lines = list(reader(content))
+    except UnreadableDocument:
+        raise
     except Exception as error:  # the parsers raise many unrelated types for a damaged file
         raise UnreadableDocument("The file could not be read.") from error
 
@@ -44,11 +47,17 @@ def _text_lines(content: bytes) -> Iterator[tuple[str, str]]:
     if "\x00" in text:
         raise UnreadableDocument("This is not a text file.")
     section = "General"
+    fence = ""  # the marker of the code block we are inside, where "#" is not a heading
     for line in text.splitlines():
-        if heading := _HEADING.match(line):
+        marker = _FENCE.match(line)
+        if not fence and (heading := _HEADING.match(line)):
             section = heading[1].strip()
-        else:
-            yield section, line
+            continue
+        if marker and not fence:
+            fence = marker[1]
+        elif fence and line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+            fence = ""
+        yield section, line
 
 
 def _docx_lines(content: bytes) -> Iterator[tuple[str, str]]:

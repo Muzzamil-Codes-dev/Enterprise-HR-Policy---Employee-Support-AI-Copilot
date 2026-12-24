@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 from langgraph.graph import END, START, StateGraph
+from langsmith import tracing_context
 
 from app.core.config import get_settings
 from app.models import AnswerStatus, ChatResult, Citation, Passage, Role
@@ -14,12 +15,26 @@ from app.rag.state import Statement, WorkflowState
 logger = logging.getLogger(__name__)
 
 NUMBER_WORDS = {
-    "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
-    "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
-    "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19",
-    "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70",
-    "eighty": "80", "ninety": "90", "hundred": "100", "once": "1", "twice": "2",
+    "zero": "0", "none": "0", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+    "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
+    "thirteen": "13", "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
+    "eighteen": "18", "nineteen": "19", "twenty": "20", "thirty": "30", "forty": "40",
+    "fifty": "50", "sixty": "60", "seventy": "70", "eighty": "80", "ninety": "90",
+    "hundred": "100", "thousand": "1000", "million": "1000000", "half": "0.5", "quarter": "0.25",
+    "couple": "2", "dozen": "12", "twice": "2 times", "double": "2 times", "triple": "3 times",
 }  # fmt: skip
+TIME_UNITS = {
+    "minute": "minute", "hour": "hour", "day": "day", "week": "week", "month": "month",
+    "year": "year", "daily": "day", "weekly": "week", "monthly": "month", "yearly": "year",
+}  # fmt: skip
+OTHER_UNITS = {
+    "times": "times", "am": "am", "pm": "pm", "%": "%", "percent": "%", "$": "$", "dollar": "$",
+    "£": "£", "pound": "£", "€": "€", "euro": "€", "₹": "₹", "rupee": "₹",
+}  # fmt: skip
+MONTHS = (
+    "january february march april may june july august september october november december".split()  # noqa: SIM905
+)
+UNITS = TIME_UNITS | OTHER_UNITS | {month: month for month in MONTHS}
 LINK = re.compile(r"https?://\S+|\S+@\S+|\b(?:[a-z][\w-]+\.)+[a-z]{2,}\S*", re.IGNORECASE)
 
 
@@ -29,8 +44,10 @@ def ask(question: str, role: Role) -> ChatResult:
     limit = 10 + 3 * get_settings().max_retries  # each retry runs three more steps
     try:
         # Streaming keeps the steps completed so far if a provider then fails.
-        for latest in GRAPH.stream(state, {"recursion_limit": limit}, stream_mode="values"):
-            state = latest
+        # Tracing is turned off here because it would copy questions to an outside service.
+        with tracing_context(enabled=False):
+            for latest in GRAPH.stream(state, {"recursion_limit": limit}, stream_mode="values"):
+                state = latest
     except Exception as error:  # noqa: BLE001 - every provider fails in its own way
         # The message could contain the question, so only the type is logged.
         logger.error("Answer workflow failed: %s", type(error).__name__)
@@ -116,7 +133,7 @@ def rewrite(state: WorkflowState) -> dict:
         "evidence": None,
         "draft": None,
         "citations": [],
-        "steps": ["Tried the search again with different words."],
+        "steps": ["Tried the search a second time."],
     }
 
 
@@ -138,9 +155,12 @@ def check_citations(state: WorkflowState) -> dict:
         citation = _cite(passages[statement.passage_id], statement.quote)
         if citation not in citations:
             citations.append(citation)
+    answer = " ".join(statement.text.strip() for statement in statements)
+    if privacy.may_mean_own_balance(state["question"]):
+        answer += " I can't see your own balance, but you can check it in the HR portal."
     return {
         "status": AnswerStatus.ANSWERED,
-        "answer": " ".join(statement.text.strip() for statement in statements),
+        "answer": answer,
         "citations": citations,
         "steps": ["Checked each statement against the policy wording."],
     }
@@ -213,7 +233,7 @@ def is_supported(statement: Statement, passages: dict[str, Passage]) -> bool:
         return False
     return (
         _contains(_squash(passage.text), quote)
-        and _numbers(statement.text) <= _numbers(quote)
+        and _quantities_match(statement.text, quote)
         and all(link.rstrip(".,;:)") in quote for link in LINK.findall(statement.text))
     )
 
@@ -228,12 +248,57 @@ def _contains(text: str, quote: str) -> bool:
     return re.search(pattern, text) is not None
 
 
-def _numbers(text: str) -> set[str]:
-    text = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
-    # "One" is only a number next to a unit: "one of your managers" is not a claim to check.
-    text = re.sub(r"\bone(?=[ -](?:\w+ )?(?:hour|day|week|month|year)s?\b)", "1", text)
-    words = {NUMBER_WORDS[word] for word in re.findall(r"[a-z]+", text) if word in NUMBER_WORDS}
-    return words | set(re.findall(r"\d+(?:[.:]\d+)*", text))
+def _quantities_match(statement: str, quote: str) -> bool:
+    """Every number in the statement needs the same number, with the same unit, in the quote."""
+    claimed, given = _quantities(statement), _quantities(quote)
+    numbers = {number for number, _ in given}
+    return all(
+        (number, unit) in given or (not unit and number in numbers) for number, unit in claimed
+    )
+
+
+def _quantities(text: str) -> set[tuple[str, str]]:
+    """Pairs such as ("20", "day"). Time units are also listed alone, as in "per month"."""
+    tokens = _tokens(text)
+    found = {("", TIME_UNITS[token]) for token in tokens if token in TIME_UNITS}
+    for position, token in enumerate(tokens):
+        if token[0].isdigit():
+            found.add((token, _unit(tokens, position)))
+    return found
+
+
+def _tokens(text: str) -> list[str]:
+    text = re.sub(r"(?<=\d),(?=\d)|(?<=\d):00\b", "", text.lower())
+    text = re.sub(r"\b([a-z]+ty)[ -]([a-z]+)\b", _join_tens, text)
+    unit = rf"[ -](?:\w+ )?(?:{'|'.join(TIME_UNITS)})s?\b"
+    # "One" and "no" are only amounts next to a unit: "one of your managers" is not.
+    text = re.sub(rf"\bone(?={unit})", "1", text)
+    text = re.sub(rf"\bno(?={unit})", "0", text)
+    text = re.sub(r"\bonce(?= (?:a|per|each|every)\b)", "1 times", text)
+    text = re.sub(r"\b[a-z]+\b", lambda word: NUMBER_WORDS.get(word[0], word[0]), text)
+    tokens = re.findall(r"\d+(?:[.:]\d+)*|[a-z]+|[%$£€₹.;!?]", text)
+    # Plural units lose their "s", so "days" meets "day".
+    return [t[:-1] if t[:-1] in UNITS and t not in UNITS else t for t in tokens]
+
+
+def _join_tens(match: re.Match[str]) -> str:
+    """Read "twenty-five" as 25, not as 20 and 5."""
+    tens, ones = NUMBER_WORDS.get(match[1], ""), NUMBER_WORDS.get(match[2], "")
+    if match[2] == "one":
+        ones = "1"
+    return tens[0] + ones if tens and len(ones) == 1 and ones != "0" else match[0]
+
+
+def _unit(tokens: list[str], position: int) -> str:
+    before = tokens[position - 1] if position else ""
+    if before in MONTHS or before in ("$", "£", "€", "₹"):
+        return before
+    for token in tokens[position + 1 : position + 5]:
+        if token in UNITS:
+            return UNITS[token]
+        if not token.isalpha():  # another number, or the end of the sentence
+            break
+    return ""
 
 
 def _cite(passage: Passage, quote: str) -> Citation:

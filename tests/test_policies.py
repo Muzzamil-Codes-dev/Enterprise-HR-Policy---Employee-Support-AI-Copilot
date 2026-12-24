@@ -1,4 +1,6 @@
 import io
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
@@ -235,3 +237,43 @@ def test_pdf_bookmarks_name_the_sections():
     assert sections_of(pdf, "a.pdf") == [
         ("Annual Leave", "Twenty days."), ("Sick Leave", "Ten days.")
     ]
+
+
+def test_a_different_title_with_the_same_id_is_refused():
+    publish(title="Pay & Benefits")
+    with pytest.raises(ingestion.UnreadableDocument, match="Pay & Benefits"):
+        publish(LEAVE_25, title="Pay / Benefits")
+    assert [(p.title, p.version) for p in policies.list_policies()] == [("Pay & Benefits", 1)]
+
+
+@pytest.mark.parametrize("title", ["pay & BENEFITS", "  Pay  &  Benefits ", "Pay&Benefits"])
+def test_case_and_spacing_do_not_make_a_different_title(title):
+    publish(title="Pay & Benefits")
+    assert publish(LEAVE_25, title=title).policy.version == 2
+
+
+def test_publishes_at_the_same_time_get_separate_versions(monkeypatch):
+    store = vectorstore.get_store()
+    real_add = store.add
+
+    def slow_add(passages):
+        time.sleep(0.1)  # long enough for the other thread to read the same version number
+        real_add(passages)
+
+    monkeypatch.setattr(store, "add", slow_add)
+    with ThreadPoolExecutor() as pool:
+        results = list(pool.map(lambda content: publish(content).policy.version,
+                                (LEAVE_20, LEAVE_25)))
+    assert sorted(results) == [1, 2]
+
+
+def test_hash_lines_inside_code_blocks_are_not_headings():
+    content = b"## Setup\n```sh\n# install first\nrun\n```\n~~~\n## also code\n~~~\n## Next\nok"
+    assert sections_of(content, "a.md") == [
+        ("Setup", "```sh\n# install first\nrun\n```\n~~~\n## also code\n~~~"), ("Next", "ok")
+    ]
+
+
+def test_binary_text_file_keeps_its_own_message():
+    with pytest.raises(ingestion.UnreadableDocument, match="not a text file"):
+        sections_of(b"ab\x00cd", "a.txt")

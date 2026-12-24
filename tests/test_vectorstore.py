@@ -1,7 +1,10 @@
+import socket
+import time
 from datetime import date
 from types import SimpleNamespace
 
 import pytest
+from pinecone import Pinecone
 
 from app.core.config import get_settings
 from app.models import Audience, Role
@@ -11,8 +14,15 @@ from app.services import policies
 DATE = date(2026, 1, 1)
 
 
+def fake_api():
+    pool = SimpleNamespace(request=None)
+    return SimpleNamespace(api_client=SimpleNamespace(
+        rest_client=SimpleNamespace(pool_manager=pool)))
+
+
 class FakeIndex:
     def __init__(self):
+        self._vector_api = fake_api()
         self.vectors = {}
         self.queries = []
 
@@ -34,6 +44,8 @@ class FakePinecone:
         self.indexes = indexes or {}
         self.index = FakeIndex()
         self.created = []
+        self._openapi_config = SimpleNamespace()
+        self.db = SimpleNamespace(index=SimpleNamespace(_index_api=fake_api()))
 
     def __call__(self, api_key):
         return self
@@ -121,9 +133,8 @@ def test_demo_search_returns_nothing_for_unrelated_questions(question):
 
 def test_employee_never_receives_hr_passages():
     policies.load_samples()
-    query = "payroll issue priority runbook"
-    assert "Payroll Issue Priority" in sections(query, Role.HR)
-    found = vectorstore.search(query, Role.EMPLOYEE)
+    assert "Payroll Issue Priority" in sections("payroll", Role.HR)
+    found = vectorstore.search("payroll", Role.EMPLOYEE)
     assert found and all(p.audience is Audience.EMPLOYEE for p in found)
 
 
@@ -131,7 +142,7 @@ def test_search_respects_top_k(monkeypatch):
     monkeypatch.setenv("TOP_K", "1")
     get_settings.cache_clear()
     policies.load_samples()
-    assert len(sections("annual sick leave")) == 1
+    assert len(sections("payroll", Role.HR)) == 1  # two sections match without the limit
 
 
 def test_no_readable_versions_means_no_search(monkeypatch):
@@ -250,3 +261,67 @@ def test_demo_is_ready_once_policies_are_loaded():
 def test_demo_search_ignores_common_words():
     publish("This does not matter.")
     assert vectorstore.search("Does this count?", Role.EMPLOYEE) == []
+
+
+@pytest.fixture
+def silent_server():
+    """Accepts connections (the backlog completes them) and never replies."""
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(16)
+        yield f"http://127.0.0.1:{server.getsockname()[1]}"
+
+
+@pytest.mark.parametrize("call", ["check", "create", "query", "upsert"])
+def test_a_silent_pinecone_cannot_hang_a_call(monkeypatch, silent_server, call):
+    class Silent(Pinecone):
+        """The real client, pointed at the silent server."""
+
+        def __init__(self, api_key):
+            super().__init__(api_key=api_key, host=silent_server)
+
+        def has_index(self, name):
+            return False if call == "create" else super().has_index(name)
+
+        def Index(self, name):
+            return super().Index(host=silent_server)
+
+    live(monkeypatch, Silent, PROVIDER_TIMEOUT_SECONDS="0.3")
+    if call in ("query", "upsert"):
+        monkeypatch.setattr(vectorstore.PineconeStore, "_check_index", lambda *_: None)
+        monkeypatch.setattr(vectorstore.PineconeStore, "_create_index", lambda *_: None)
+        monkeypatch.setattr(Silent, "has_index", lambda *_: True)
+    passage = vectorstore.Passage(
+        passage_id="k:0", document_id="d", title="t", section="s", version=1,
+        effective_date=DATE, audience=Audience.EMPLOYEE, text="x",
+    )
+    store = vectorstore.get_store()
+    actions = {
+        "check": store.check_ready,
+        "create": lambda: store.add([passage]),
+        "query": lambda: store.search("x", ["k"], 1),
+        "upsert": lambda: store.add([passage]),
+    }
+    started = time.monotonic()
+    with pytest.raises(Exception) as error:
+        actions[call]()
+    assert "timed out" in f"{error.value} {error.value.__cause__}".lower()
+    # One try and at most one retry of 0.3s each.
+    assert time.monotonic() - started < 1.5
+
+
+def test_embedding_calls_are_bounded(monkeypatch):
+    seen = {}
+    live(monkeypatch, FakePinecone(), PROVIDER_TIMEOUT_SECONDS="7")
+    monkeypatch.setattr(vectorstore, "OpenAIEmbeddings",
+                        lambda **kwargs: seen.update(kwargs) or FakeEmbeddings())
+    publish("text")
+    assert (seen["timeout"], seen["max_retries"]) == (7, 1)
+
+
+def test_live_is_not_ready_until_a_policy_is_active(monkeypatch):
+    live(monkeypatch, FakePinecone({"hr": (1536, {})}))
+    with pytest.raises(RuntimeError, match="No policies"):
+        vectorstore.check_ready()
+    publish("text")
+    vectorstore.check_ready()

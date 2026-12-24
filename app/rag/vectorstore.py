@@ -1,14 +1,15 @@
 """Passage search: Pinecone, or an in-memory keyword index in demo mode."""
-import re
 import sqlite3
 import time
 from typing import Protocol
 
 from langchain_openai import OpenAIEmbeddings
 from pinecone import Pinecone, ServerlessSpec
+from urllib3.util import Retry
 
 from app.core.config import Settings, get_settings
 from app.models import Audience, Passage, Role
+from app.rag.matching import relevance
 
 EMBEDDING_DIMENSIONS = {
     "text-embedding-3-small": 1536,
@@ -17,16 +18,6 @@ EMBEDDING_DIMENSIONS = {
 }
 _UPSERT_BATCH = 100
 _INDEX_WAIT_SECONDS = 60
-
-# Words too common in questions and HR text to show that a passage is relevant.
-_STOPWORDS = frozenset(
-    "a an and any are as at be but by can company day do does employee for from get had has "  # noqa: SIM905
-    "have here how i if in into is it many may me much my next of on or our per policy "
-    "should so that the their there they this to us was we what when where which who why "
-    "will with work would year you your".split()
-)
-_SYNONYMS = {"salary": "payroll", "pay": "payroll", "vacation": "annual", "wfh": "remote"}
-
 
 class VectorStore(Protocol):
     location: str
@@ -57,22 +48,17 @@ class MemoryStore:
         self._passages.update({p.passage_id: p for p in passages})
 
     def search(self, query: str, keys: list[str], limit: int) -> list[Passage]:
-        wanted = _words(query)
         scored = []
         for passage in list(self._passages.values()):
             if version_key(passage.passage_id) not in keys:
                 continue
-            in_heading = wanted & _words(passage.section)
-            in_text = (wanted & _words(passage.text)) - in_heading
-            # One stray word in the body is not enough to call a passage relevant.
-            if in_heading or len(in_text) >= 2:
-                scored.append((3 * len(in_heading) + len(in_text), passage))
+            if score := relevance(query, passage.section, passage.text):
+                scored.append((score, passage))
         scored.sort(key=lambda item: item[0], reverse=True)
         return [passage for _, passage in scored[:limit]]
 
     def check_ready(self) -> None:
-        if not self._passages:
-            raise RuntimeError("No policies are loaded.")
+        """Nothing outside the process to check."""
 
 
 class PineconeStore:
@@ -127,7 +113,11 @@ class PineconeStore:
     def _client(self) -> Pinecone:
         if not self._settings.pinecone_api_key:
             raise RuntimeError("PINECONE_API_KEY is missing.")
-        return Pinecone(api_key=self._settings.pinecone_api_key)
+        client = Pinecone(api_key=self._settings.pinecone_api_key)
+        # The SDK's own default is five retries. Set before it builds any connection pool.
+        client._openapi_config.retries = Retry(total=1, allowed_methods=None)
+        _limit_wait(client.db.index._index_api, self._settings.provider_timeout_seconds)
+        return client
 
     def _embedder(self) -> OpenAIEmbeddings:
         if self._embeddings is None:
@@ -172,7 +162,9 @@ class PineconeStore:
             if create and not client.has_index(self._settings.pinecone_index_name):
                 self._create_index(client)
             self._check_index(client)
-            self._index = client.Index(self._settings.pinecone_index_name)
+            index = client.Index(self._settings.pinecone_index_name)
+            _limit_wait(index._vector_api, self._settings.provider_timeout_seconds)
+            self._index = index
         return self._index
 
     def _create_index(self, client: Pinecone) -> None:
@@ -189,6 +181,23 @@ class PineconeStore:
             if time.monotonic() > deadline:
                 raise RuntimeError(f"Pinecone index '{name}' is not ready yet. Try again.")
             time.sleep(1)
+
+
+def _limit_wait(api, seconds: float) -> None:
+    """Give every request of one Pinecone API object a timeout.
+
+    The SDK waits forever by default, and its index checks take no timeout argument, so this
+    wraps the connection pool underneath. It relies on SDK internals: the version is pinned
+    and a test with a server that never replies fails if an upgrade breaks it.
+    """
+    pool = api.api_client.rest_client.pool_manager
+    send = pool.request
+
+    def send_with_timeout(*args, **kwargs):
+        kwargs["timeout"] = kwargs.get("timeout") or seconds
+        return send(*args, **kwargs)
+
+    pool.request = send_with_timeout
 
 
 _store: VectorStore | None = None
@@ -223,18 +232,8 @@ def search(query: str, role: Role) -> list[Passage]:
 
 
 def check_ready() -> None:
+    from app.services import policies
+
     get_store().check_ready()
-
-
-def _words(text: str) -> set[str]:
-    words = set()
-    for word in re.findall(r"[a-z]+", text.lower()):
-        if word in _STOPWORDS:  # checked before trimming, so "this" does not become "thi"
-            continue
-        for ending in ("ing", "ly", "s"):
-            if word.endswith(ending) and not word.endswith("ss") and len(word) > len(ending) + 2:
-                word = word.removesuffix(ending)
-                break
-        if word not in _STOPWORDS:
-            words.add(_SYNONYMS.get(word, word))
-    return words
+    if not policies.active_versions(Role.HR):
+        raise RuntimeError("No policies are published yet.")
